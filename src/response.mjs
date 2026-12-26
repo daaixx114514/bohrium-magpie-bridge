@@ -1,8 +1,10 @@
 const errors = {
   400: ["invalid_request_error", "玻尔请求参数有误，请检查模型及参数"],
   401: ["authentication_error", "玻尔 AccessKey 无效或已过期，请重新登录"],
+  402: ["insufficient_funds", "玻尔拒绝结算，请在 token.bohrium.com 检查当前密钥的余额或套餐额度"],
   403: ["permission_error", "当前密钥没有访问权限"],
   404: ["not_found_error", "玻尔未找到请求的模型或资源"],
+  405: ["method_not_allowed", "玻尔拒绝请求，请检查接口、请求方法和网络连接"],
   429: ["rate_limit_error", "玻尔限流或额度不足，请检查用量并稍后重试"],
   502: ["api_error", "无法获取有效的玻尔响应"],
   503: ["model_unavailable", "玻尔模型暂时不可用"],
@@ -22,10 +24,13 @@ export function gatewayError(status, message, retryAfter) {
 
 function failure(data) {
   const error = data?.error ?? data?.response?.error
-  if (!error && data?.type !== "error" && data?.type !== "response.failed" && data?.allowed !== false) return
+  const envelope = data?.code != null && (data.message != null || data.msg != null)
+    && (Number(data.code) >= 400 || data.code === "insufficient_funds")
+  if (!error && !envelope && data?.type !== "error" && data?.type !== "response.failed" && data?.allowed !== false) return
   const code = String(error?.code ?? error?.type ?? data?.code)
   const status = Number(error?.status ?? data?.status ?? code)
   if (Number.isInteger(status) && status >= 400 && status <= 599) return status
+  if (/^insufficient_funds$/i.test(code)) return 402
   if (/rate_limit|quota|balance/i.test(code)) return 429
   if (/authentication|invalid_api_key/i.test(code)) return 401
   if (/unavailable|overloaded/i.test(code)) return 503
@@ -75,17 +80,21 @@ async function* events(reader, chat) {
     if (!raw.trim()) continue
     let output = frame
     let status
-    if (raw.trim() !== "[DONE]") {
+    const done = raw.trim() === "[DONE]"
+    if (!done) {
       const data = JSON.parse(raw)
       status = failure(data)
       if (!status && lines.some(line => /^event:\s*error\s*$/.test(line))) status = 502
-      if (status || (chat && addReasoning(data))) {
+      if (!status && chat && data?.code != null && !Array.isArray(data?.choices)) status = 502
+      if (status) {
+        output = "event: error\ndata: " + JSON.stringify(errorOf(status))
+      } else if (chat && addReasoning(data)) {
         const metadata = lines.filter(line => !line.startsWith("data:"))
-        output = [...metadata, "data: " + JSON.stringify(status ? errorOf(status) : data)].join("\n")
+        output = [...metadata, "data: " + JSON.stringify(data)].join("\n")
       }
     }
-    yield { bytes: encoder.encode(output + "\n\n"), status }
-    if (status || raw.trim() === "[DONE]") return
+    yield { bytes: encoder.encode(output + "\n\n"), status, done }
+    if (status || done) return
   }
 }
 
@@ -100,9 +109,9 @@ async function streamResponse(response, chat) {
     return gatewayError(502)
   }
   // Let Magpie route to another account on an immediate stream error.
-  if (first.done || first.value.status) {
+  if (first.done || first.value.status || (chat && first.value.done)) {
     await reader.cancel().catch(() => {})
-    return gatewayError(first.value?.status ?? 502)
+    return gatewayError(first.value?.status ?? 502, undefined, response.headers.get("retry-after"))
   }
   const stream = new ReadableStream({
     start(controller) {
@@ -140,7 +149,10 @@ export async function normalizeResponse(response, path) {
   if (!type.includes("json") && !chat && path !== "/messages" && path !== "/responses") return response
   const data = await response.json()
   const status = failure(data)
-  if (status) return gatewayError(status)
-  if (chat) addReasoning(data)
+  if (status) return gatewayError(status, undefined, response.headers.get("retry-after"))
+  if (chat) {
+    if (!Array.isArray(data?.choices) || !data.choices.some(choice => choice?.message)) return gatewayError(502)
+    addReasoning(data)
+  }
   return Response.json(data, { status: response.status })
 }

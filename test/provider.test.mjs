@@ -55,6 +55,7 @@ test("live models declare all native SDKs and opt-in aliases use the upstream id
   const { provider } = createProvider(modelList, {
     option(id, key) {
       assert.equal(id, "bohrium")
+      if (key === "original_order") return false
       assert.equal(key, "protocol_aliases")
       return enabled
     },
@@ -74,6 +75,26 @@ test("live models declare all native SDKs and opt-in aliases use the upstream id
   assert.equal(aliases["fixture@messages"].api.npm, "@ai-sdk/anthropic")
   assert.deepEqual(aliases["fixture@messages"].variants.low, { effort: "low" })
   assert.equal(aliases["fixture@responses"].api.npm, "@ai-sdk/openai")
+})
+
+test("the first page keeps tool-capable models visible without hiding other IDs or aliases", async () => {
+  const images = Array.from({ length: 25 }, (_, i) => ({ id: "image" + i, protocols: ["images"] }))
+  const rows = [
+    ...images, { id: "chat-only", protocols: ["chat"], supports_tools: false },
+    model, { ...model, id: "deepseek-v4.1-flash" }, { ...model, id: "third" },
+  ]
+  let original = false
+  const hooks = createProvider(() => Response.json({ data: rows }), {
+    option: (_, key) => key === "original_order" ? original : key === "protocol_aliases",
+  })
+  const ids = Object.keys(await hooks.provider.models({}, { auth }))
+  assert.deepEqual(ids.slice(0, 5), ["deepseek-v4.1-flash", "fixture", "third", "chat-only", "image0"])
+  assert.equal(ids[28], "image24")
+  assert.equal(ids.length, rows.length + 6)
+  original = true
+  const unranked = Object.keys(await hooks.provider.models({}, { auth }))
+  assert.deepEqual(unranked.slice(0, 25), images.map(item => item.id))
+  assert.deepEqual(new Set(unranked), new Set(ids))
 })
 
 test("specialized models stay out of chat and disabled rows are omitted", async () => {
@@ -192,6 +213,15 @@ test("fragmented SSE keeps UTF-8, tool arguments and one DONE", async () => {
 
 test("errors honor HTTP and the first SSE event without echoing sensitive fields", async () => {
   for (const [status, response] of [
+    [402, new Response("private", { status: 402 })],
+    [405, new Response("private", { status: 405 })],
+    [402, Response.json({ code: 402, message: "private" })],
+    [402, Response.json({ error: { type: "insufficient_funds", message: "private" } })],
+    [402, stream('data: {"error":{"code":"insufficient_funds","message":"private"}}\n\n')],
+    [502, Response.json({ code: 0, data: "private" })],
+    [502, Response.json({ choices: [] })],
+    [502, stream("data: [DONE]\n\n")],
+    [502, stream('data: {"code":0,"data":"private"}\n\n')],
     [429, stream(': heartbeat\n\ndata: {"error":{"code":"quota_exceeded","message":"private"}}\n\n')],
     [503, Response.json({ error: { code: "model.unavailable" } })],
     [401, new Response("private", { status: 401 })],
@@ -202,6 +232,36 @@ test("errors honor HTTP and the first SSE event without echoing sensitive fields
     assert.equal(result.status, status)
     assert.doesNotMatch(await result.text(), /private/)
   }
+})
+
+test("402 and later streaming errors are actionable without disclosing upstream details", async () => {
+  const denied = new Response("private", { status: 402, headers: { "retry-after": "120" } })
+  const loader = await createProvider(() => denied).auth.loader(getAuth)
+  const res = await loader.fetch(chat, post({}))
+  assert.equal(res.status, 402)
+  assert.equal(res.headers.get("retry-after"), "120")
+  assert.equal(res.headers.get("x-magpie-sign-in"), null)
+  const { error } = await res.json()
+  assert.equal(error.type, "insufficient_funds")
+  assert.match(error.message, /余额/)
+  const late = stream('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\nid: private\nevent: error\ndata: {"error":{"type":"insufficient_funds","message":"private"}}\n\n')
+  const streaming = await createProvider(() => late).auth.loader(getAuth)
+  const text = await (await streaming.fetch(chat, post({ stream: true }))).text()
+  assert.match(text, /insufficient_funds/)
+  assert.doesNotMatch(text, /private/)
+})
+
+test("tool-only assistant messages and trailing stream usage are valid", async () => {
+  const message = { role: "assistant", content: null, tool_calls: [
+    { id: "call", type: "function", function: { name: "read_marker", arguments: "{}" } },
+  ] }
+  const loader = await createProvider(() => Response.json({ choices: [{ message }] })).auth.loader(getAuth)
+  const result = await (await loader.fetch(chat, post({}))).json()
+  assert.deepEqual(result.choices[0].message, message)
+  const chunks = [{ choices: [{ delta: message }] }, { choices: [], usage: { total_tokens: 5 } }]
+  const sse = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n"
+  const streaming = await createProvider(() => stream(sse)).auth.loader(getAuth)
+  assert.equal(await (await streaming.fetch(chat, post({ stream: true }))).text(), sse)
 })
 
 test("reject foreign destinations, invalid payloads, and unsupported paths before sending", async () => {

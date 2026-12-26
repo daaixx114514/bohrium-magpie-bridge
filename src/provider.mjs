@@ -43,9 +43,9 @@ async function readJSON(fetchImpl, url, key, signal) {
   }
 }
 
-async function modelsFor(fetchImpl, key, signal, aliases = false) {
+async function modelsFor(fetchImpl, key, signal, aliases = false, agentsFirst = true) {
   try {
-    return catalog(await readJSON(fetchImpl, BASE + "/models", key, signal), aliases)
+    return catalog(await readJSON(fetchImpl, BASE + "/models", key, signal), aliases, agentsFirst)
   } catch (error) {
     if (error.status === 401) error.signIn = "expired"
     throw error
@@ -79,7 +79,7 @@ export function createProvider(fetchImpl, magpie, daily = runDaily) {
       config.provider ??= {}
       const current = config.provider[ID] ?? {}
       config.provider[ID] = {
-        name: "玻尔 · Bohrium", npm: "@ai-sdk/openai-compatible", api: BASE,
+        name: "玻尔 · Bohrium for Agents", npm: "@ai-sdk/openai-compatible", api: BASE,
         ...current, models: { ...initialModels(), ...current.models },
       }
     },
@@ -91,7 +91,8 @@ export function createProvider(fetchImpl, magpie, daily = runDaily) {
         const key = keyOf(auth)
         if (!key) return previous
         try {
-          return await modelsFor(fetchImpl, key, signal, magpie?.option?.(ID, "protocol_aliases"))
+          return await modelsFor(fetchImpl, key, signal,
+            magpie?.option?.(ID, "protocol_aliases"), !magpie?.option?.(ID, "original_order"))
         } catch (error) {
           signal?.throwIfAborted()
           if (error.status || !Object.keys(previous).length) throw error
@@ -102,6 +103,10 @@ export function createProvider(fetchImpl, magpie, daily = runDaily) {
     auth: {
       provider: ID,
       options: [{
+        key: "original_order", default: false,
+        label: "使用玻尔原始排序",
+        description: "默认优先展示支持工具调用的聊天模型。切换后请重新获取模型。",
+      }, {
         key: "protocol_aliases", default: false,
         label: "显示原生协议别名",
         description: "开启后重新获取模型，可用 @messages 或 @responses 指定上游协议。",
@@ -162,7 +167,7 @@ export function createProvider(fetchImpl, magpie, daily = runDaily) {
             return {
               actions,
               plan: "Bohrium · " + Object.keys(models).length + " 个模型",
-              windows: [{ name: "余额", display: "请到 token.bohrium.com 查看", aside: true }],
+              windows: [{ name: "余额", display: "余额未知，模型目录可读。请在 token.bohrium.com 核对计费方式和可用额度。", aside: true }],
             }
           } catch (error) {
             signal?.throwIfAborted()

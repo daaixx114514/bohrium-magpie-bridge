@@ -85,7 +85,16 @@ function entry(row) {
   }
 }
 
-export function catalog(body, aliases = false) {
+// Magpie exposes only the first 24 models to an agent before manual picks.
+// Keep the full catalog and preserve the server order within each group.
+function agentRank(model) {
+  if (model.id !== model.api.id) return 4
+  if (!model.capabilities.output.text) return 3
+  if (!model.tool_call) return 2
+  return model.id === "deepseek-v4.1-flash" ? 0 : 1
+}
+
+export function catalog(body, aliases = false, agentsFirst = true) {
   const rows = Array.isArray(body) ? body : body?.data ?? body?.models
   if (!Array.isArray(rows)) throw new Error("玻尔未返回模型目录")
   const entries = []
@@ -106,5 +115,6 @@ export function catalog(body, aliases = false) {
   if (rows.length && !entries.length && rows.some(row => row?.enabled !== false)) {
     throw new Error("玻尔模型目录中没有可识别的协议")
   }
+  if (agentsFirst) entries.sort((a, b) => agentRank(a[1]) - agentRank(b[1]))
   return Object.fromEntries(entries)
 }
