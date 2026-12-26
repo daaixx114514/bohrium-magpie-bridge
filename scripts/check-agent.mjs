@@ -65,7 +65,7 @@ export async function checkAgent(args, env, request = fetch) {
     const response = await request(root + (payload ? "/chat/completions" : "/models"), {
       method: payload ? "POST" : "GET",
       headers: { authorization: "Bearer " + key, "content-type": "application/json", "user-agent": "bohrium-agent-check" },
-      body: payload ? JSON.stringify({ model, max_tokens: 128, stream: false, ...payload }) : undefined,
+      body: payload ? JSON.stringify({ model, max_tokens: payload.tools ? 128 : 64, stream: false, ...payload }) : undefined,
       redirect: "error", signal: AbortSignal.timeout(45000),
     })
     if (!response.ok) {
@@ -114,7 +114,13 @@ export async function checkAgent(args, env, request = fetch) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    console.log(await checkAgent(process.argv.slice(2), process.env))
+    const options = {
+      MAGPIE_GATEWAY_KEY: process.env.MAGPIE_GATEWAY_KEY,
+      MAGPIE_GATEWAY_PORT: process.env.MAGPIE_GATEWAY_PORT,
+      BOHRIUM_MODEL: process.env.BOHRIUM_MODEL,
+    }
+    const result = await checkAgent(process.argv.slice(2), options)
+    console.log(result)
   } catch (error) {
     // Do not echo upstream response bodies, headers or arbitrary exception details.
     console.error(error instanceof CheckError ? error.message : "检查失败，请确认本机网关可连接且响应格式有效。")

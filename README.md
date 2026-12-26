@@ -18,6 +18,8 @@ magpie plugin login bohrium
 magpie provider models bohrium
 ```
 
+**安装提示**　Magpie 可能提示本插件会读取环境变量或调用浏览器。安装前请核对来源和警告涉及的代码。手动运行的 [Node 检查器](scripts/check-agent.mjs) 只从环境变量读取本机网关密钥、端口和模型名。[PowerShell 脚本](scripts/check-agent.ps1) 调用 Magpie 签发和撤销临时密钥。可选的每日任务使用独立 Chrome 目录，普通模型调用无需开启。命令行遇到警告时，请在交互终端查看并确认。
+
 ## 给其他 Agent 使用
 
 **Magpie 已识别的 Agent** 可以在「Agents」中选择「玻尔 · Bohrium for Agents」的模型。以下命令只查看可选模型，切换模型会改变对应 Agent 的设置。
@@ -111,4 +113,6 @@ npm test
 
 This MIT-licensed community project is derived from [DaBin's bohrium-bridge v0.2.1](https://github.com/DaBinBinah/bohrium-bridge/tree/v0.2.1). Install with `magpie plugin add github:daaixx114514/bohrium-magpie-bridge`, then run `magpie plugin login bohrium` and `magpie provider models bohrium`. Each user needs a personal [Bohrium Model Gateway](https://token.bohrium.com) AccessKey and sufficient credit.
 
-Select a `bohrium/<model-id>` in Magpie or point your local agent to `http://127.0.0.1:3425/v1` with its own Magpie gateway key. Keep the upstream AccessKey in Magpie. With Node.js 20.3+ and `MAGPIE_GATEWAY_KEY` set, run `npm run check:agent` in this repository to list visible models. Append `-- --chat`, `-- --stream` or `-- --tools` for billable checks. The optional daily tasks use a separate Chrome profile and can submit real prompts and a PDF you supply.
+Review Magpie's installation warnings before confirming. The standalone Node checker reads the local gateway key, port and model name. Its PowerShell wrapper issues and revokes a temporary Magpie key. The optional daily tasks use a separate Chrome profile and can submit real prompts and a PDF you supply.
+
+Select a `bohrium/<model-id>` in Magpie or point your local agent to `http://127.0.0.1:3425/v1` with its own Magpie gateway key. Keep the upstream AccessKey in Magpie. With Node.js 20.3+ and `MAGPIE_GATEWAY_KEY` set, run `npm run check:agent` in this repository to list visible models. Append `-- --chat`, `-- --stream` or `-- --tools` for billable checks.

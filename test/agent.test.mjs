@@ -32,6 +32,7 @@ test("chat requires a real answer and never displays server error text", async (
     assert.equal(url, "http://127.0.0.1:3456/v1/chat/completions")
     const body = JSON.parse(init.body)
     assert.equal(body.model, model)
+    assert.equal(body.max_tokens, 64)
     assert.equal(body.stream, false)
     return message({ content: " OK\n" })
   })
@@ -61,7 +62,8 @@ test("the single allowed tool returns a fresh marker and preserves the full assi
   const call = { type: "function", id: "sample", function: { name: "read_marker", arguments: "{}" } }
   let turns = 0
   const result = await checkAgent(["--tools"], env, (_, init) => {
-    const { messages, tools } = JSON.parse(init.body)
+    const { messages, tools, max_tokens } = JSON.parse(init.body)
+    assert.equal(max_tokens, 128)
     assert.equal(tools[0].function.name, call.function.name)
     if (++turns === 1) return message({ content: null, reasoning_content: "fixture", tool_calls: [call] })
     assert.equal(messages[1].reasoning_content, "fixture")
